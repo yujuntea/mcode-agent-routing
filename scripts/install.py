@@ -14,8 +14,8 @@ AGENTS.md 按标记块自动并入 / 原位更新，改动已有文件前自动�
 用法：
   python3 scripts/install.py --dry-run
   python3 scripts/install.py --model-a "minimax/MiniMax-M4" \
-      --model-b "opencode-go/deepseek-v4.1-flash" \
-      --model-final "zhipu-ai-coding-plan/glm-5.4"
+      --model-b "custom_provider:opencode-go/deepseek-v4.1-flash" \
+      --model-final "custom_provider:zhipu-ai-coding-plan/glm-5.4"
 """
 
 import argparse
@@ -34,7 +34,8 @@ AGENT_MODEL_FLAG = {
     "first-reviewer-b": ("--model-b", "<model-b>"),
     "reviewer": ("--model-final", "<model-final>"),
 }
-MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]*$")
+MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]*\Z")
+PLACEHOLDER_RE = re.compile(r"your-provider|<model-(?:a|b|final)>")
 
 
 def validate_model(flag, value):
@@ -80,6 +81,18 @@ def build_merged_agents(existing, block):
     return merged
 
 
+def is_clean_asset(path, root):
+    """跳过隐藏文件 / 目录与 Python 字节码缓存，避免把 .DS_Store、__pycache__ 装进用户目录。"""
+    try:
+        rel = path.relative_to(root)
+    except ValueError:
+        return False
+    for part in rel.parts:
+        if part.startswith(".") or part == "__pycache__":
+            return False
+    return path.suffix not in (".pyc", ".pyo")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="安装 MCode 三阶段审查体系（默认 ~/.minimax）")
     ap.add_argument("--data-dir", default="~/.minimax", help="MiniMax Code 数据目录（默认 ~/.minimax）")
@@ -107,9 +120,17 @@ def main(argv=None):
         suffix += 1
 
     stats = {"create": 0, "overwrite": 0, "same": 0, "skip": 0}
-    placeholders = []
     conflicts = []
     backups = []
+    done = []
+    skipped = set()
+
+    def abort_partial(label, exc):
+        print(f"错误：处理 {label} 失败：{exc}")
+        if done:
+            print("本次已写入/修改：" + "、".join(done))
+        print("已停止；排除该路径问题后重跑即可（重跑幂等，可补齐已落文件）。")
+        raise SystemExit(1)
 
     def backup_existing(dest):
         rel = dest.relative_to(data_dir)
@@ -121,28 +142,34 @@ def main(argv=None):
     def install_file(rel, content):
         dest = data_dir / rel
         label = rel.as_posix()
-        if not dest.exists():
-            if not args.dry_run:
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_bytes(content)
-            stats["create"] += 1
-            print(f"{'[dry-run] 将创建' if args.dry_run else '创建'}  {label}")
-            return
-        old = dest.read_bytes()
-        if old == content:
-            stats["same"] += 1
-            print(f"相同  {label}")
-            return
-        if args.force:
-            if not args.dry_run:
-                backup_existing(dest)
-                dest.write_bytes(content)
-            stats["overwrite"] += 1
-            print(f"{'[dry-run] 将覆盖' if args.dry_run else '覆盖'}  {label}（旧文件备份到 _backup/）")
-        else:
-            stats["skip"] += 1
-            conflicts.append(label)
-            print(f"跳过  {label}（已存在且内容不同；确认要更新请加 --force）")
+        try:
+            if not dest.exists():
+                if not args.dry_run:
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    dest.write_bytes(content)
+                    done.append(label)
+                stats["create"] += 1
+                print(f"{'[dry-run] 将创建' if args.dry_run else '创建'}  {label}")
+                return
+            old = dest.read_bytes()
+            if old == content:
+                stats["same"] += 1
+                print(f"相同  {label}")
+                return
+            if args.force:
+                if not args.dry_run:
+                    backup_existing(dest)
+                    dest.write_bytes(content)
+                    done.append(label)
+                stats["overwrite"] += 1
+                print(f"{'[dry-run] 将覆盖' if args.dry_run else '覆盖'}  {label}（旧文件备份到 _backup/）")
+            else:
+                stats["skip"] += 1
+                conflicts.append(label)
+                skipped.add(label)
+                print(f"跳过  {label}（已存在且内容不同；确认要更新请加 --force）")
+        except OSError as exc:
+            abort_partial(label, exc)
 
     # 先把所有待安装内容与 AGENTS.md 合并结果算好；校验失败则一个文件都不写
     agent_contents = []
@@ -152,12 +179,12 @@ def main(argv=None):
             raise SystemExit(f"错误：缺少模板 {src}")
         text = src.read_text(encoding="utf-8")
         text = replace_model(text, models.get(name))
-        if "your-provider" in text or re.search(r"<model-(a|b|final)>", text):
-            placeholders.append(f"agents/{name}/agent.md")
         agent_contents.append((pathlib.Path("agents") / name / "agent.md", text.encode("utf-8")))
 
     skill_root = ROOT / "skills" / "staged-review"
-    skill_files = sorted(p for p in skill_root.rglob("*") if p.is_file())
+    skill_files = sorted(
+        p for p in skill_root.rglob("*") if p.is_file() and is_clean_asset(p, skill_root)
+    )
     if not skill_files:
         raise SystemExit(f"错误：{skill_root} 下没有找到 skill 文件")
     skill_ops = [
@@ -168,7 +195,10 @@ def main(argv=None):
     agents_src = (ROOT / "AGENTS.md").read_text(encoding="utf-8").rstrip("\n")
     block = BEGIN + "\n" + agents_src + "\n" + END
     agents_dest = data_dir / "AGENTS.md"
-    existing = agents_dest.read_text(encoding="utf-8") if agents_dest.exists() else ""
+    try:
+        existing = agents_dest.read_text(encoding="utf-8") if agents_dest.exists() else ""
+    except (UnicodeDecodeError, OSError) as exc:
+        raise SystemExit(f"错误：现有 AGENTS.md 不是有效 UTF-8 文本或无法读取（{exc}）；已中止，未写入任何文件。")
     merged = build_merged_agents(existing, block)
 
     print(f"数据目录：{data_dir}")
@@ -194,21 +224,61 @@ def main(argv=None):
         stats["same"] += 1
     elif not existing:
         if not args.dry_run:
-            data_dir.mkdir(parents=True, exist_ok=True)
-            agents_dest.write_text(merged, encoding="utf-8")
+            try:
+                data_dir.mkdir(parents=True, exist_ok=True)
+                agents_dest.write_text(merged, encoding="utf-8")
+                done.append("AGENTS.md")
+            except OSError as exc:
+                abort_partial("AGENTS.md", exc)
         stats["create"] += 1
         print(f"{'[dry-run] 将创建' if args.dry_run else '创建'}  AGENTS.md（含标记块）")
     else:
         if not args.dry_run:
-            backup_existing(agents_dest)
-            agents_dest.write_text(merged, encoding="utf-8")
+            try:
+                backup_existing(agents_dest)
+                agents_dest.write_text(merged, encoding="utf-8")
+                done.append("AGENTS.md")
+            except OSError as exc:
+                abort_partial("AGENTS.md", exc)
         stats["overwrite"] += 1
         print(f"{'[dry-run] 将更新' if args.dry_run else '更新'}  AGENTS.md（标记块；旧文件备份到 _backup/）")
 
-    if placeholders:
-        print("⚠ 以下角色仍带模型占位符，装完还跑不起来；用 --model-a/--model-b/--model-final 重装，或手工改 model: 行：")
-        for item in placeholders:
+    # 占位符判定以「最终落地内容」为准（而非模板文本）：冲突跳过时仍会告警
+    def landed_bytes(rel, planned):
+        dest = data_dir / rel
+        if args.dry_run:
+            if not dest.exists():
+                return planned
+            try:
+                old = dest.read_bytes()
+            except OSError:
+                return planned
+            if old == planned:
+                return old
+            return planned if args.force else old
+        try:
+            return dest.read_bytes()
+        except OSError:
+            return planned
+
+    placeholder_roles = []
+    planned_map = dict(agent_contents)
+    for name in AGENT_MODEL_FLAG:
+        rel = pathlib.Path("agents") / name / "agent.md"
+        try:
+            landed = landed_bytes(rel, planned_map[rel]).decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        if PLACEHOLDER_RE.search(landed):
+            label = rel.as_posix()
+            note = "（已存在且内容不同被跳过）" if label in skipped else ""
+            placeholder_roles.append(label + note)
+
+    if placeholder_roles:
+        print("⚠ 以下角色安装后仍带模型占位符，现在还不能用：")
+        for item in placeholder_roles:
             print(f"  - {item}")
+        print("  若是已有文件冲突被跳过：带 --model-* 加 --force 重装（会先备份旧文件），或手工改 model: 行。")
 
     print(
         f"完成：新建 {stats['create']}，覆盖 {stats['overwrite']}，"
@@ -220,7 +290,10 @@ def main(argv=None):
     if conflicts:
         print("有冲突被跳过：" + "、".join(conflicts) + "（加 --force 可备份后覆盖）")
     if not args.dry_run:
-        print("提示：重开一个 MCode 会话后生效；派发审查角色时只传 agent_name，不传 model。")
+        if placeholder_roles:
+            print("提示：先补齐上面的模型标识，再重开一个 MCode 会话生效。")
+        else:
+            print("提示：重开一个 MCode 会话后生效；派发审查角色时只传 agent_name，不传 model。")
     return 0
 
 

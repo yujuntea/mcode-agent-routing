@@ -32,7 +32,7 @@
 | 一审 B | `first-reviewer-b` | DeepSeek V4.1 Flash | max | 本仓库模板；侧重与既有代码/链路的耦合 |
 | 终审（L2b） | `reviewer` | GLM-5.4（智谱 Coding Plan） | max | 本仓库模板；仅命中条件时派发 |
 
-> 通道名只是本机写法（例如 `opencode-go` 是本机的自定义聚合 provider，写入 `model:` 时要带 `custom_provider:` 前缀）。**仓库里不包含任何本机 provider ID、密钥或地址**，请替换成你自己的。
+> 通道名只是本机写法（例如 `opencode-go` 是本机的自定义聚合 provider，写入 `model:` 时要带 `custom_provider:` 前缀）。**仓库不含任何密钥、地址或你本机的 provider ID**；文中 `opencode-go` / `zhipu-ai-coding-plan` 是作者 2026-12 的写法，请替换成你自己的。
 >
 > 2026-12-19 复核：`config.yaml` 中 `defaultModel: custom_provider:opencode-go/deepseek-v4.1-flash`（thinking）、`defaultAdvisor.enabled: true` / `advisor.mode: tool` / 顾问模型 `minimax/MiniMax-M4`（effort max）；内置 `verifier` = `opencode-go/deepseek-v4.1-flash`，`worker` / `explore` = `opencode-go/muse-ember-1.1`，均为 effort max。
 
@@ -69,7 +69,7 @@ model: "custom_provider:zhipu-ai-coding-plan/glm-5.4"
 
 ## 几个约定
 
-- **换模型只改 `model:` 一行**，不改名、不改 `AGENTS.md`、不重跑已有审查。
+- **换模型只改 `model:` 一行**，不改名、不改 `AGENTS.md`、不重跑已有审查；模板里的 `x-mavis.contextWindow`（一审默认 600000 / 终审 512000）请按所选模型的上下文上限同步调整。
 - **派发时只传 `agent_name`，不传 `model`**——运行时用该 agent 自身配置；模型归属使用者决定，流程不做模型家族核验。
 - **内置角色（`worker` / `explore` / `verifier`）不打包在本仓库**：前三者没有本地 `agent.md`，`verifier` 的本地 overlay 当前不注入系统提示；它们的行为纪律随任务书内联，模型在面板或 `.builtin/` 配置。
 - 可用 `subagent.maxConcurrentPerSession` 调整同会话子智能体并发（本机为 7）。

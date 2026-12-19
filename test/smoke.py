@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """零依赖自测：验证角色模板、skill 文件与安装脚本的行为。
 
-所有写入都发生在系统临时目录，不触碰真实 MCode 数据目录。
+安装写入与测试写入均发生在系统临时目录，不触碰真实 MCode 数据目录（已禁用字节码缓存）。
 跑法：
     python3 test/smoke.py
 全绿退出码 0；任何一项失败退出码 1。
@@ -17,6 +17,7 @@ import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.dont_write_bytecode = True
 TMP = pathlib.Path(tempfile.mkdtemp(prefix="mcr-smoke-"))
 PASS, FAIL = [], []
 
@@ -154,9 +155,12 @@ def main():
     d_bad = TMP / "badmodel"
     code1, out1 = run_install(["--data-dir", str(d_bad), "--model-a", "bad model"])
     code2, out2 = run_install(["--data-dir", str(d_bad), "--model-b", "no-slash"])
+    d_bad_nl = TMP / "badmodel_nl"
+    code3, out3 = run_install(["--data-dir", str(d_bad_nl), "--model-a", "minimax/M4\n"])
     check("含空格被拒绝", code1 != 0)
     check("缺 provider 前缀被拒绝", code2 != 0)
-    check("拒绝后未写任何文件", not d_bad.exists())
+    check("尾随换行被拒绝", code3 != 0)
+    check("拒绝后未写任何文件", not d_bad.exists() and not d_bad_nl.exists())
 
     print("\n[8] 已有 AGENTS.md：追加并保留原文")
     d2 = TMP / "merge"
@@ -231,15 +235,90 @@ def main():
     code, out = run_install(["--data-dir", str(d5)] + MODEL_ARGS)
     check("正式安装超限中止且无文件落地", code == 2 and not (d5 / "agents").exists() and read(d5 / "AGENTS.md") == big_original)
 
-    print("\n[13] 标记块残缺：报错且不改文件")
-    d6 = TMP / "broken"
-    d6.mkdir(parents=True)
-    (d6 / "AGENTS.md").write_text("前文\n" + INSTALL.BEGIN + "\n没有结束标记\n", encoding="utf-8")
-    before = read(d6 / "AGENTS.md")
-    code, out = run_install(["--data-dir", str(d6)] + MODEL_ARGS)
-    check("非零退出", code != 0)
-    check("文件保持原样", read(d6 / "AGENTS.md") == before)
-    check("没有任何文件落地", not (d6 / "agents").exists())
+    print("\n[13] 标记块异常 / 非 UTF-8：报错且不改文件")
+    for tag, txt in [
+        ("残缺", "前文\n" + INSTALL.BEGIN + "\n没有结束标记\n"),
+        ("顺序颠倒", "前文\n" + INSTALL.END + "\n中间\n" + INSTALL.BEGIN + "\n"),
+        ("重复", INSTALL.BEGIN + "\nA\n" + INSTALL.END + "\n" + INSTALL.BEGIN + "\nB\n" + INSTALL.END + "\n"),
+    ]:
+        dd = TMP / ("broken_" + tag)
+        dd.mkdir(parents=True)
+        (dd / "AGENTS.md").write_text(txt, encoding="utf-8")
+        before = read(dd / "AGENTS.md")
+        code, out = run_install(["--data-dir", str(dd)] + MODEL_ARGS)
+        check(f"标记块{tag}：非零退出", code != 0, f"code={code}")
+        check(f"标记块{tag}：文件保持原样", read(dd / "AGENTS.md") == before)
+        check(f"标记块{tag}：没有文件落地", not (dd / "agents").exists())
+    d6b = TMP / "nonutf8"
+    d6b.mkdir(parents=True)
+    bad_bytes = b"# mine\n\xff\xfe bad\n"
+    (d6b / "AGENTS.md").write_bytes(bad_bytes)
+    code, out = run_install(["--data-dir", str(d6b)] + MODEL_ARGS)
+    check("非 UTF-8：非零退出并提示", code != 0 and "UTF-8" in out)
+    check("非 UTF-8：原文件字节不变", (d6b / "AGENTS.md").read_bytes() == bad_bytes)
+    check("非 UTF-8：没有文件落地", not (d6b / "agents").exists())
+
+    print("\n[14] 冲突跳过 × 占位符：带模型参数重装仍提示，加 --force 才修复")
+    d8 = TMP / "placeholder_conflict"
+    code, out = run_install(["--data-dir", str(d8)])
+    check("首次无模型安装退出 0 且告警", code == 0 and "占位符" in out)
+    code, out = run_install(["--data-dir", str(d8)] + MODEL_ARGS)
+    check("带模型参数重装退出 0", code == 0)
+    check("重装后仍提示占位符并说明 --force", "占位符" in out and "--force" in out)
+    check("重装后落地文件仍为占位符", "<model-a>" in read(d8 / "agents" / "first-reviewer-a" / "agent.md"))
+    check("占位符未清时不给成功提示", "先补齐上面的模型标识" in out and "重开一个 MCode 会话后生效；" not in out)
+    code, out = run_install(["--data-dir", str(d8), "--force"] + MODEL_ARGS)
+    check("--force 重装后占位符消失", code == 0 and "占位符" not in out)
+    check("--force 重装后模型写入", 'model: "minimax/MiniMax-M4"' in read(d8 / "agents" / "first-reviewer-a" / "agent.md"))
+    check("--force 重装备份了含占位符的旧文件",
+          len(backup_dirs(d8)) == 1 and "<model-a>" in read(backup_dirs(d8)[0] / "agents" / "first-reviewer-a" / "agent.md"))
+
+    print("\n[15] 无关文件不被改动")
+    d9 = TMP / "unrelated"
+    (d9 / "agents" / "worker").mkdir(parents=True)
+    (d9 / "skills" / "other").mkdir(parents=True)
+    (d9 / "agents" / "worker" / "agent.md").write_bytes(b"WORKER\n")
+    (d9 / "skills" / "other" / "SKILL.md").write_bytes(b"OTHER\n")
+    (d9 / "config.yaml").write_bytes(b"defaultModel: x\n")
+    (d9 / "AGENTS.md").write_bytes(b"# mine\n")
+    code, out = run_install(["--data-dir", str(d9)] + MODEL_ARGS)
+    check("安装退出 0", code == 0)
+    check("预置无关文件字节不变",
+          (d9 / "agents" / "worker" / "agent.md").read_bytes() == b"WORKER\n"
+          and (d9 / "skills" / "other" / "SKILL.md").read_bytes() == b"OTHER\n"
+          and (d9 / "config.yaml").read_bytes() == b"defaultModel: x\n")
+    check("原 AGENTS.md 开头保留", (d9 / "AGENTS.md").read_bytes().startswith(b"# mine\n"))
+
+    print("\n[16] skill 目录含垃圾文件时不安装 .DS_Store / __pycache__")
+    copy_root = TMP / "junkrepo"
+    shutil.copytree(ROOT, copy_root, ignore=shutil.ignore_patterns(".git", "__pycache__", ".DS_Store"))
+    (copy_root / "skills" / "staged-review" / ".DS_Store").write_bytes(b"junk")
+    pc = copy_root / "skills" / "staged-review" / "references" / "__pycache__"
+    pc.mkdir(parents=True, exist_ok=True)
+    (pc / "x.pyc").write_bytes(b"pyc")
+    (copy_root / "skills" / "staged-review" / "references" / ".hidden.md").write_text("h", encoding="utf-8")
+    d10 = TMP / "junkdata"
+    old_root = INSTALL.ROOT
+    try:
+        INSTALL.ROOT = copy_root
+        code, out = run_install(["--data-dir", str(d10)] + MODEL_ARGS)
+    finally:
+        INSTALL.ROOT = old_root
+    inst = d10 / "skills" / "staged-review"
+    check("含垃圾目录时安装仍成功", code == 0, f"code={code}")
+    check("隐藏文件未安装", not (inst / ".DS_Store").exists() and not (inst / "references" / ".hidden.md").exists())
+    check("__pycache__ / .pyc 未安装", not (inst / "references" / "__pycache__").exists() and not list(inst.rglob("*.pyc")))
+    check("正常 skill 文件仍安装", (inst / "SKILL.md").is_file() and (inst / "references" / "task-templates.md").is_file())
+
+    print("\n[17] 写入中途失败：清晰报错并列出已落文件")
+    d11 = TMP / "partial"
+    (d11 / "agents" / "reviewer" / "agent.md").mkdir(parents=True)
+    code, out = run_install(["--data-dir", str(d11)] + MODEL_ARGS)
+    check("遇阻退出非零且不抛 traceback", code == 1, f"code={code}")
+    check("输出说明失败路径与已落文件",
+          "处理 agents/reviewer/agent.md 失败" in out and "本次已写入/修改" in out
+          and "agents/first-reviewer-a/agent.md" in out)
+    check("前序文件确已落地（部分状态如实报告）", (d11 / "agents" / "first-reviewer-a" / "agent.md").is_file())
 
     print(f"\n通过 {len(PASS)}，失败 {len(FAIL)}")
     if FAIL:
