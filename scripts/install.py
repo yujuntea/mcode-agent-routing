@@ -35,7 +35,7 @@ AGENT_MODEL_FLAG = {
     "reviewer": ("--model-final", "<model-final>"),
 }
 MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]*\Z")
-PLACEHOLDER_RE = re.compile(r"your-provider|<model-(?:a|b|final)>")
+PLACEHOLDER_RE = re.compile(r"<your-provider>|<model-(?:a|b|final)>")
 
 
 def validate_model(flag, value):
@@ -182,9 +182,11 @@ def main(argv=None):
         agent_contents.append((pathlib.Path("agents") / name / "agent.md", text.encode("utf-8")))
 
     skill_root = ROOT / "skills" / "staged-review"
-    skill_files = sorted(
-        p for p in skill_root.rglob("*") if p.is_file() and is_clean_asset(p, skill_root)
-    )
+    all_skill_files = sorted(p for p in skill_root.rglob("*") if p.is_file())
+    skill_files = [p for p in all_skill_files if is_clean_asset(p, skill_root)]
+    skipped_assets = [
+        p.relative_to(skill_root).as_posix() for p in all_skill_files if p not in skill_files
+    ]
     if not skill_files:
         raise SystemExit(f"错误：{skill_root} 下没有找到 skill 文件")
     skill_ops = [
@@ -204,6 +206,8 @@ def main(argv=None):
     print(f"数据目录：{data_dir}")
     if args.dry_run:
         print("模式：dry-run（不写入任何文件）")
+    if skipped_assets:
+        print("跳过 skill 目录中的隐藏/缓存文件：" + "、".join(skipped_assets))
 
     # 32KB 硬上限检查放在最前：超限直接中止，一个文件都不写
     merged_bytes = len(merged.encode("utf-8"))
@@ -265,17 +269,18 @@ def main(argv=None):
     planned_map = dict(agent_contents)
     for name in AGENT_MODEL_FLAG:
         rel = pathlib.Path("agents") / name / "agent.md"
+        label = rel.as_posix()
         try:
             landed = landed_bytes(rel, planned_map[rel]).decode("utf-8")
         except UnicodeDecodeError:
+            placeholder_roles.append(label + "（落地文件不是有效 UTF-8，无法确认 model 是否已替换）")
             continue
         if PLACEHOLDER_RE.search(landed):
-            label = rel.as_posix()
             note = "（已存在且内容不同被跳过）" if label in skipped else ""
             placeholder_roles.append(label + note)
 
     if placeholder_roles:
-        print("⚠ 以下角色安装后仍带模型占位符，现在还不能用：")
+        print("⚠ 以下角色安装后仍带模型占位符或无法确认模型状态，现在还不能用：")
         for item in placeholder_roles:
             print(f"  - {item}")
         print("  若是已有文件冲突被跳过：带 --model-* 加 --force 重装（会先备份旧文件），或手工改 model: 行。")
@@ -291,7 +296,7 @@ def main(argv=None):
         print("有冲突被跳过：" + "、".join(conflicts) + "（加 --force 可备份后覆盖）")
     if not args.dry_run:
         if placeholder_roles:
-            print("提示：先补齐上面的模型标识，再重开一个 MCode 会话生效。")
+            print("提示：先处理上面的模型问题，再重开一个 MCode 会话生效。")
         else:
             print("提示：重开一个 MCode 会话后生效；派发审查角色时只传 agent_name，不传 model。")
     return 0

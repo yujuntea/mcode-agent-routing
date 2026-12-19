@@ -266,7 +266,7 @@ def main():
     check("带模型参数重装退出 0", code == 0)
     check("重装后仍提示占位符并说明 --force", "占位符" in out and "--force" in out)
     check("重装后落地文件仍为占位符", "<model-a>" in read(d8 / "agents" / "first-reviewer-a" / "agent.md"))
-    check("占位符未清时不给成功提示", "先补齐上面的模型标识" in out and "重开一个 MCode 会话后生效；" not in out)
+    check("占位符未清时不给成功提示", "先处理上面的模型问题" in out and "重开一个 MCode 会话后生效；" not in out)
     code, out = run_install(["--data-dir", str(d8), "--force"] + MODEL_ARGS)
     check("--force 重装后占位符消失", code == 0 and "占位符" not in out)
     check("--force 重装后模型写入", 'model: "minimax/MiniMax-M4"' in read(d8 / "agents" / "first-reviewer-a" / "agent.md"))
@@ -309,6 +309,8 @@ def main():
     check("隐藏文件未安装", not (inst / ".DS_Store").exists() and not (inst / "references" / ".hidden.md").exists())
     check("__pycache__ / .pyc 未安装", not (inst / "references" / "__pycache__").exists() and not list(inst.rglob("*.pyc")))
     check("正常 skill 文件仍安装", (inst / "SKILL.md").is_file() and (inst / "references" / "task-templates.md").is_file())
+    check("输出列出被跳过的隐藏/缓存文件",
+          "跳过 skill 目录中的隐藏/缓存文件" in out and ".DS_Store" in out and "__pycache__" in out)
 
     print("\n[17] 写入中途失败：清晰报错并列出已落文件")
     d11 = TMP / "partial"
@@ -319,6 +321,27 @@ def main():
           "处理 agents/reviewer/agent.md 失败" in out and "本次已写入/修改" in out
           and "agents/first-reviewer-a/agent.md" in out)
     check("前序文件确已落地（部分状态如实报告）", (d11 / "agents" / "first-reviewer-a" / "agent.md").is_file())
+
+    print("\n[18] 占位符判定边界：合法 your-provider key 不误报；非 UTF-8 落地文件给出告警")
+    d12 = TMP / "legit_your_provider"
+    legit_args = [
+        "--model-a", "mycorp/your-provider-x",
+        "--model-b", "custom_provider:opencode-go/deepseek-v4.1-flash",
+        "--model-final", "custom_provider:zhipu-ai-coding-plan/glm-5.4",
+    ]
+    code, out = run_install(["--data-dir", str(d12)] + legit_args)
+    check("合法 your-provider key 不误报", code == 0 and "占位符" not in out and "无法确认模型状态" not in out)
+    check("合法 your-provider key 已写入",
+          'model: "mycorp/your-provider-x"' in read(d12 / "agents" / "first-reviewer-a" / "agent.md"))
+    d13 = TMP / "nonutf8_agent"
+    pa = d13 / "agents" / "first-reviewer-a" / "agent.md"
+    pa.parent.mkdir(parents=True)
+    pa.write_bytes(b"\xff\xfe not utf8 placeholder <model-a>")
+    code, out = run_install(["--data-dir", str(d13)] + MODEL_ARGS)
+    check("非 UTF-8 落地文件给出告警而非静默跳过",
+          code == 0 and "不是有效 UTF-8" in out and "无法确认模型状态" in out)
+    check("非 UTF-8 落地文件告警时不给成功提示",
+          "先处理上面的模型问题" in out and "重开一个 MCode 会话后生效；" not in out)
 
     print(f"\n通过 {len(PASS)}，失败 {len(FAIL)}")
     if FAIL:
