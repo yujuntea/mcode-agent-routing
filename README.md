@@ -99,7 +99,7 @@ python3 scripts/install.py \
 python3 test/smoke.py
 ```
 
-重开一个 MCode 会话后生效。完整步骤、手工安装与回滚见 [`install.md`](install.md)。
+重开一个 MCode 会话后生效。如果合并后 `AGENTS.md` 超过 32KB，脚本会中止并提示（不写入任何文件）——先精简旧规则，或确认接受截断风险后加 `--allow-oversize`。完整步骤、手工安装与回滚见 [`install.md`](install.md)。
 
 **模型标识怎么填**：在面板里给 agent 选好模型后，打开 `~/.minimax/agents/<name>/agent.md` 看 `model:` 行；
 内置角色看 `~/.minimax/agents/.builtin/<name>/agent.md`。内置 provider 直接写 `minimax/MiniMax-M4`，
@@ -158,7 +158,8 @@ mcode-agent-routing/
 ## 诚实边界
 
 - **32KB 硬上限**：MCode 的 `~/.minimax/AGENTS.md` 有约 32KB 上限。本项目 AGENTS.md 约 21KB；
-  如果你的全局规则已经很长，合并前先看 `--dry-run`，必要时删掉重复的旧章节再装（安装脚本超限会警告）。
+  如果你的全局规则已经很长，合并前先看 `--dry-run`，必要时删掉重复的旧章节再装
+  （合并结果超 32KB 时安装脚本默认中止、不写任何文件；确认接受截断风险才加 `--allow-oversize`）。
 - **条件豁免不是「终审过了」**：未命中四类时没有做 L2b，交付注记必须写明「证据强度未验证」；
   另有抽样机制：每 5 个豁免案抽 1 次 `reviewer` 做 L2b 定向复核。
 - **合规靠人守**：没有闸门时，规则再全也挡不住人为跳步。这套东西是把默认路径写成文件，不是自动机。

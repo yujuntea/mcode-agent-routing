@@ -7,7 +7,8 @@
   3. 把 AGENTS.md 以标记块（mcode-agent-routing:begin / end）并入 <data>/AGENTS.md
 
 幂等：角色与 skill 文件内容相同则跳过，不同则默认跳过并提示，加 --force 才先备份再覆盖；
-AGENTS.md 按标记块自动并入 / 原位更新，改动已有文件前自动备份。
+AGENTS.md 按标记块自动并入 / 原位更新，改动已有文件前自动备份；合并后超过 32KB 默认中止
+（--allow-oversize 可强制继续，但末尾会被截断）。
 不改动任何其它文件。dry-run 不写入。
 
 用法：
@@ -84,6 +85,7 @@ def main(argv=None):
     ap.add_argument("--data-dir", default="~/.minimax", help="MiniMax Code 数据目录（默认 ~/.minimax）")
     ap.add_argument("--dry-run", action="store_true", help="只打印计划，不写入任何文件")
     ap.add_argument("--force", action="store_true", help="内容不同时先备份到 _backup/ 再覆盖")
+    ap.add_argument("--allow-oversize", action="store_true", help="合并后 AGENTS.md 超过 32KB 时仍继续（默认中止，避免末尾规则被截断）")
     ap.add_argument("--model-a", help="first-reviewer-a 的 model（覆盖占位符）")
     ap.add_argument("--model-b", help="first-reviewer-b 的 model（覆盖占位符）")
     ap.add_argument("--model-final", help="reviewer 的 model（覆盖占位符）")
@@ -173,6 +175,15 @@ def main(argv=None):
     if args.dry_run:
         print("模式：dry-run（不写入任何文件）")
 
+    # 32KB 硬上限检查放在最前：超限直接中止，一个文件都不写
+    merged_bytes = len(merged.encode("utf-8"))
+    if merged_bytes > AGENTS_LIMIT:
+        print(f"⚠ 合并后 AGENTS.md 约 {merged_bytes} 字节，超过 32KB（{AGENTS_LIMIT}B）硬上限，末尾内容会被截断。")
+        if not args.allow_oversize:
+            print("已中止：没有写入任何文件。先精简旧 AGENTS.md（删掉重复的旧三阶段审查章节），或确认接受风险后加 --allow-oversize。")
+            return 2
+        print("⚠ --allow-oversize：继续写入（注意截断风险）。")
+
     # 1. 角色模板 + 2. staged-review skill
     for rel, content in agent_contents + skill_ops:
         install_file(rel, content)
@@ -193,10 +204,6 @@ def main(argv=None):
             agents_dest.write_text(merged, encoding="utf-8")
         stats["overwrite"] += 1
         print(f"{'[dry-run] 将更新' if args.dry_run else '更新'}  AGENTS.md（标记块；旧文件备份到 _backup/）")
-
-    merged_bytes = len(merged.encode("utf-8"))
-    if merged_bytes > AGENTS_LIMIT:
-        print(f"⚠ 合并后 AGENTS.md 约 {merged_bytes} 字节，超过 32KB（{AGENTS_LIMIT}B）硬上限，建议精简其它段落。")
 
     if placeholders:
         print("⚠ 以下角色仍带模型占位符，装完还跑不起来；用 --model-a/--model-b/--model-final 重装，或手工改 model: 行：")

@@ -33,6 +33,8 @@
 | 终审（L2b） | `reviewer` | GLM-5.4（智谱 Coding Plan） | max | 本仓库模板；仅命中条件时派发 |
 
 > 通道名只是本机写法（例如 `opencode-go` 是本机的自定义聚合 provider，写入 `model:` 时要带 `custom_provider:` 前缀）。**仓库里不包含任何本机 provider ID、密钥或地址**，请替换成你自己的。
+>
+> 2026-12-19 复核：`config.yaml` 中 `defaultModel: custom_provider:opencode-go/deepseek-v4.1-flash`（thinking）、`defaultAdvisor.enabled: true` / `advisor.mode: tool` / 顾问模型 `minimax/MiniMax-M4`（effort max）；内置 `verifier` = `opencode-go/deepseek-v4.1-flash`，`worker` / `explore` = `opencode-go/muse-ember-1.1`，均为 effort max。
 
 ## 可替换的备选（来自「M4 一周实测」）
 
@@ -51,7 +53,7 @@
 示例（把本机组合写进三个模板后）：
 
 ```yaml
-# agents/first-reviewer-a/agent.md
+# agents/first-reviewer-a/agent.md（内置 provider 写法；自定义通道写 custom_provider:<你的provider>/MiniMax-M4）
 model: "minimax/MiniMax-M4"
 
 # agents/first-reviewer-b/agent.md
@@ -60,6 +62,8 @@ model: "custom_provider:opencode-go/deepseek-v4.1-flash"
 # agents/reviewer/agent.md
 model: "custom_provider:zhipu-ai-coding-plan/glm-5.4"
 ```
+
+> 以上只示格式：本机的 `first-reviewer-a` 走自定义通道，写成 `custom_provider:<provider>/MiniMax-M4`；如果你走内置 minimax 通道，则是 `minimax/MiniMax-M4`。
 
 不知道确切 key 时：在面板里给某个 agent 选好模型，再打开 `~/.minimax/agents/<name>/agent.md` 看 `model:` 行；内置角色看 `~/.minimax/agents/.builtin/<name>/agent.md`。
 

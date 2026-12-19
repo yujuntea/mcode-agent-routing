@@ -52,7 +52,8 @@ def run_install(args):
     code = 0
     with contextlib.redirect_stdout(buf):
         try:
-            INSTALL.main(args)
+            result = INSTALL.main(args)
+            code = result if isinstance(result, int) else 0
         except SystemExit as exc:
             code = exc.code if isinstance(exc.code, int) else 1
             if isinstance(exc.code, str):
@@ -215,13 +216,20 @@ def main():
     check("旧版 AGENTS.md 已备份", len(backup_dirs(d4)) == 1
           and "TAMPERED" in read(backup_dirs(d4)[0] / "AGENTS.md"))
 
-    print("\n[12] 合并后超过 32KB 给出警告")
+    print("\n[12] 合并后超过 32KB：默认中止且不写文件，--allow-oversize 才继续")
     d5 = TMP / "big"
     d5.mkdir(parents=True)
-    (d5 / "AGENTS.md").write_text("# big\n" + ("x" * 33000) + "\n", encoding="utf-8")
+    big_original = "# big\n" + ("x" * 33000) + "\n"
+    (d5 / "AGENTS.md").write_text(big_original, encoding="utf-8")
     code, out = run_install(["--data-dir", str(d5), "--dry-run"] + MODEL_ARGS)
-    check("退出码 0", code == 0)
-    check("输出 32KB 警告", "32KB" in out and "超过" in out)
+    check("超限默认非零退出", code == 2, f"code={code}")
+    check("输出 32KB 警告与 --allow-oversize 指引", "32KB" in out and "--allow-oversize" in out)
+    check("dry-run 超限不落任何文件", not (d5 / "agents").exists() and read(d5 / "AGENTS.md") == big_original)
+    code, out = run_install(["--data-dir", str(d5), "--dry-run", "--allow-oversize"] + MODEL_ARGS)
+    check("--allow-oversize 下 dry-run 退出 0", code == 0)
+    check("--allow-oversize 输出继续提示", "allow-oversize：继续写入" in out)
+    code, out = run_install(["--data-dir", str(d5)] + MODEL_ARGS)
+    check("正式安装超限中止且无文件落地", code == 2 and not (d5 / "agents").exists() and read(d5 / "AGENTS.md") == big_original)
 
     print("\n[13] 标记块残缺：报错且不改文件")
     d6 = TMP / "broken"
