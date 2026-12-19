@@ -6,7 +6,8 @@
   2. 复制 staged-review skill 到 <data>/skills/staged-review/
   3. 把 AGENTS.md 以标记块（mcode-agent-routing:begin / end）并入 <data>/AGENTS.md
 
-幂等：内容相同则跳过；内容不同默认跳过并提示，加 --force 才先备份再覆盖。
+幂等：角色与 skill 文件内容相同则跳过，不同则默认跳过并提示，加 --force 才先备份再覆盖；
+AGENTS.md 按标记块自动并入 / 原位更新，改动已有文件前自动备份。
 不改动任何其它文件。dry-run 不写入。
 
 用法：
